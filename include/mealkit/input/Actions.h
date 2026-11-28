@@ -15,19 +15,21 @@ class Input;
 
 // Input action mapping (docs/CODING_MODEL.md "Input"). Game code doesn't look at keys and reads only action values:
 //   ctx.actions.axis2("move"), ctx.actions.pressed("jump")
-// Actions and bindings are in the engine table assets/input.bindings (row id = action name, editor [Tables] panel):
-//   row move
-//   kind Axis2
-//   keys W S A D Up Down Left Right
-//   pad LeftStick
-//   row jump
-//   keys Space
-//   pad A
-// Bindings changed by the player go in a file of the same format in the user settings folder (changed rows only), layered over the project file (unrelated to the content hash).
+// Actions and bindings are in assets/input.bindings ("@format bindings 1"; editor: double-click it in the asset browser):
+//   action move Axis2              ← "action <name> [kind]", then the action's fields indented
+//     label Move
+//     keys W S A D Up Down Left Right
+//     pad LeftStick
+//   action jump
+//     label Jump
+//     keys Space
+//     pad A
+// Bindings changed by the player go in a file of the same format in the user settings folder (changed actions only, binding fields only),
+// layered over the project file (unrelated to the content hash).
 // Action values are used only on the view side; the game quantizes them into an 8-byte GameInput for the simulation.
 namespace mealkit::input {
 
-inline constexpr const char* kBindingsTable = "input.bindings"; // relative to assets
+inline constexpr const char* kBindingsFile = "input.bindings"; // relative to assets (and the name of the player's file)
 
 // Button: pressed. Axis: -1..1 (keys come in "negative positive" pairs). Axis2: length at most 1 (keys in fours: "up down left right").
 // Delta, Delta2: change amount this frame (mouse pixels/wheel notches as is, keys and sticks rate × seconds) — camera rotation/zoom.
@@ -92,7 +94,8 @@ private:
     Impl* m;
 };
 
-// Engine tables shown in the editor [Tables] panel (bindings)
-const reflect::TableList& engineTables();
+// The bindings format is text::readBlocks/writeBlocks with keyword "action" (args = kind) and text::kBindings.
+// Checks a bindings file's text (editor text view): format, unknown fields, bad values, unknown key and button names
+bool checkBindings(std::string_view source, const std::string& path, std::vector<std::string>& errors);
 
 } // namespace mealkit::input

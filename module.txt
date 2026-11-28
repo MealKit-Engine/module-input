@@ -3,10 +3,10 @@
 @format module 1
 type engine
 name input
-version 0.1.3
+version 0.2.0
 engine 0.9
 kind view
 layer framework
-requires asset 0.1 data 0.1
+requires
 tags input
-summary Input actions and bindings
+summary Input actions and bindings (input.bindings, bindings format)

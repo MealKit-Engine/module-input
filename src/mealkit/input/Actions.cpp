@@ -1,10 +1,7 @@
 #include "mealkit/input/Actions.h"
 
-#include "mealkit/asset/AnimIk.h"
-#include "mealkit/asset/AnimStates.h"
-#include "mealkit/asset/Cutscene.h"
 #include "mealkit/core/Log.h"
-#include "mealkit/data/Tables.h"
+#include "mealkit/core/TextFormat.h"
 #include "mealkit/platform/Input.h"
 #include "mealkit/platform/Paths.h"
 
@@ -151,6 +148,41 @@ bool sameBinding(const Action& a, const Action& b) {
     return a.keys == b.keys && a.mouse == b.mouse && a.pad == b.pad && a.rate == b.rate && a.deadzone == b.deadzone;
 }
 
+// A block's fields, with the header's kind ("action move Axis2") as the kind field
+reflect::TextFields fieldsOf(const text::Block& b) {
+    reflect::TextFields f;
+    if (!b.args.empty()) f.emplace_back("kind", b.args);
+    f.insert(f.end(), b.fields.begin(), b.fields.end());
+    return f;
+}
+
+// Player files written before engine 0.9.28 are "@format table 1" ("row <action>" + field lines): read them as the bindings format
+// (rewritten in the new format on the next saveUser). Project files are converted by tools\upgrade_project.ps1.
+std::string migrateOldTable(const std::string& source) {
+    size_t pos = 0;
+    bool old = false;
+    while (pos < source.size()) {
+        const size_t end = source.find('\n', pos);
+        const std::string_view line = text::trim(std::string_view(source).substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+        pos = end == std::string::npos ? source.size() : end + 1;
+        if (line.empty() || line.front() == '#') continue;
+        old = line.rfind("@format table", 0) == 0 || line.rfind("row ", 0) == 0;
+        break;
+    }
+    if (!old) return source;
+    std::string out = text::formatLine(text::kBindings) + "\n";
+    pos = 0;
+    while (pos < source.size()) {
+        const size_t end = source.find('\n', pos);
+        const std::string_view line = text::trim(std::string_view(source).substr(pos, end == std::string::npos ? std::string::npos : end - pos));
+        pos = end == std::string::npos ? source.size() : end + 1;
+        if (line.empty() || line.front() == '#' || line.front() == '@') continue;
+        if (line.rfind("row ", 0) == 0) out += "action " + std::string(text::trim(line.substr(4))) + "\n";
+        else out += "  " + std::string(line) + "\n";
+    }
+    return out;
+}
+
 // Fields kept in the user file (kind/name come from the project)
 bool userField(const std::string& path) {
     return path == "keys" || path == "mouse" || path == "pad" || path == "rate" || path == "deadzone";
@@ -201,53 +233,65 @@ struct Actions::Impl {
         for (const std::string& w : warned)
             if (w == name) return nullptr;
         warned.emplace_back(name);
-        MEALKIT_WARN("Input: no action '%.*s' in assets/%s", static_cast<int>(name.size()), name.data(), kBindingsTable);
+        MEALKIT_WARN("Input: no action '%.*s' in assets/%s", static_cast<int>(name.size()), name.data(), kBindingsFile);
         return nullptr;
     }
     Bound* find(std::string_view name) { return const_cast<Bound*>(static_cast<const Impl*>(this)->find(name)); }
 
     void load() {
-        projectPath = findAsset(std::string("assets/") + kBindingsTable);
+        projectPath = findAsset(std::string("assets/") + kBindingsFile);
         projectTime = projectPath.empty() ? 0 : fileWriteTime(projectPath);
         userTime = userFile.empty() ? 0 : fileWriteTime(userFile);
-        sim::Table<Action> table;
-        if (!projectPath.empty()) data::loadTable(table, kBindingsTable);
-        else MEALKIT_WARN("Input: assets/%s not found - the game has no actions", kBindingsTable);
-        project = table.rows;
-        std::vector<Bound> next(table.size());
-        for (u32 i = 0; i < table.size(); ++i) {
-            next[i].id = table.ids[i];
-            next[i].def = table.rows[i];
-        }
-        // User file: only overrides binding fields of rows with the same id (vanished actions are ignored)
-        if (userTime != 0) {
-            data::TableText text;
-            if (data::readTableText(userFile, text)) {
-                for (size_t r = 0; r < text.ids.size(); ++r)
-                    for (Bound& b : next)
-                        if (b.id == text.ids[r]) {
-                            reflect::TextFields fields;
-                            for (const auto& f : text.rows[r])
-                                if (userField(f.first)) fields.push_back(f);
-                            reflect::fromText(reflect::typeOf<Action>(), &b.def, fields);
-                        }
-            }
-        }
+        std::vector<text::Block> entries;
         std::string warnings;
+        if (!projectPath.empty()) readFile(projectPath, entries, warnings);
+        else MEALKIT_WARN("Input: assets/%s not found - the game has no actions", kBindingsFile);
+        std::vector<Bound> next(entries.size());
+        project.assign(entries.size(), Action{});
+        for (size_t i = 0; i < entries.size(); ++i) {
+            next[i].id = entries[i].name;
+            reflect::fromText(reflect::typeOf<Action>(), &project[i], fieldsOf(entries[i]), &warnings);
+            next[i].def = project[i];
+        }
+        // User file: only overrides binding fields of actions with the same name (vanished actions are ignored)
+        if (userTime != 0) {
+            std::vector<text::Block> user;
+            readFile(userFile, user, warnings);
+            for (const text::Block& u : user)
+                for (Bound& b : next)
+                    if (b.id == u.name) {
+                        reflect::TextFields fields;
+                        for (const auto& f : u.fields)
+                            if (userField(f.first)) fields.push_back(f);
+                        reflect::fromText(reflect::typeOf<Action>(), &b.def, fields);
+                    }
+        }
         for (Bound& b : next) {
             parse(b, &warnings);
             for (const Bound& old : actions) // held state carries over even after a reload
                 if (old.id == b.id) b.down = b.prevDown = old.down;
         }
-        if (!warnings.empty()) MEALKIT_WARN("Input: assets/%s:\n%s", kBindingsTable, warnings.c_str());
+        if (!warnings.empty()) MEALKIT_WARN("Input: %s", warnings.c_str());
         actions = std::move(next);
         warned.clear();
+    }
+
+    static void readFile(const std::string& path, std::vector<text::Block>& out, std::string& warnings) {
+        std::string source;
+        if (!readTextFile(path, source)) {
+            warnings += path + ": can't read\n";
+            return;
+        }
+        source = migrateOldTable(source);
+        std::vector<std::string> errors;
+        text::readBlocks(source, text::kBindings, path, "action", out, errors);
+        for (const std::string& e : errors) warnings += e + "\n";
     }
 
     void poll() {
         if (time < nextCheck) return;
         nextCheck = time + kFileCheckSeconds;
-        const std::string path = findAsset(std::string("assets/") + kBindingsTable);
+        const std::string path = findAsset(std::string("assets/") + kBindingsFile);
         const unsigned long long t = path.empty() ? 0 : fileWriteTime(path);
         const unsigned long long u = userFile.empty() ? 0 : fileWriteTime(userFile);
         if (path != projectPath || t != projectTime || u != userTime) {
@@ -435,34 +479,50 @@ void Actions::resetBinding(std::string_view action) {
 
 bool Actions::saveUser() const {
     if (m->userFile.empty()) return false;
-    data::TableText text;
+    std::vector<text::Block> changed;
     for (size_t i = 0; i < m->actions.size(); ++i) {
         const Bound& b = m->actions[i];
         if (i < m->project.size() && sameBinding(b.def, m->project[i])) continue;
-        reflect::TextFields all, fields;
+        reflect::TextFields all;
         reflect::toText(reflect::typeOf<Action>(), &b.def, all);
+        text::Block e;
+        e.name = b.id;
         for (const auto& f : all)
-            if (userField(f.first)) fields.push_back(f);
-        text.ids.push_back(b.id);
-        text.rows.push_back(std::move(fields));
+            if (userField(f.first)) e.fields.push_back(f);
+        changed.push_back(std::move(e));
     }
-    if (text.ids.empty()) { // all defaults: delete the file
+    if (changed.empty()) { // all defaults: delete the file
         if (fileExists(m->userFile)) removeFile(m->userFile);
         m->userTime = 0;
         return true;
     }
     createDirectories(parentDirectory(m->userFile));
-    if (!data::writeTableText(m->userFile, text, "Action")) return false;
+    if (!writeTextFile(m->userFile, text::writeBlocks(changed, text::kBindings, "action",
+                                                      "Input bindings changed by the player (only these fields override assets/input.bindings).")))
+        return false;
     m->userTime = fileWriteTime(m->userFile);
     return true;
 }
 
-const reflect::TableList& engineTables() {
-    static const reflect::TableList list{{&reflect::typeOf<Action>(), kBindingsTable, reflect::kTableView},
-                                         {&reflect::typeOf<asset::AnimState>(), asset::kAnimationTable, reflect::kTableView},
-                                         {&reflect::typeOf<asset::CutsceneRow>(), asset::kCutsceneTable, reflect::kTableView},
-                                         {&reflect::typeOf<asset::IkChain>(), asset::kIkTable, reflect::kTableView}};
-    return list;
+bool checkBindings(std::string_view source, const std::string& path, std::vector<std::string>& errors) {
+    std::vector<text::Block> entries;
+    const size_t before = errors.size();
+    text::readBlocks(source, text::kBindings, path, "action", entries, errors);
+    for (const text::Block& e : entries) {
+        Bound b;
+        b.id = e.name;
+        std::string warnings;
+        reflect::fromText(reflect::typeOf<Action>(), &b.def, fieldsOf(e), &warnings);
+        parse(b, &warnings);
+        size_t start = 0;
+        while (start < warnings.size()) {
+            const size_t end = warnings.find('\n', start);
+            const std::string w = warnings.substr(start, end == std::string::npos ? std::string::npos : end - start);
+            if (!w.empty()) errors.push_back(path + ": " + e.name + ": " + w);
+            start = end == std::string::npos ? warnings.size() : end + 1;
+        }
+    }
+    return errors.size() == before;
 }
 
 } // namespace mealkit::input
