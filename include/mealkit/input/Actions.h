@@ -44,11 +44,20 @@ MEALKIT_STRUCT(Action) {
     MEALKIT_FIELD(std::string, pad, {}, "Gamepad (A, B, X, Y, LeftStick, RightStick, DPad, LeftTrigger ..., -name is negative)");
     MEALKIT_FIELD(f32, rate, 1.0f, "Delta: amount per second from keys and sticks");
     MEALKIT_FIELD(f32, deadzone, 0.2f, "Stick and trigger dead zone (0 to 1)");
+    // Project-decided (not kept in the player's file): a Button the player may switch from holding to toggling (accessibility)
+    MEALKIT_FIELD(bool, hold, false, "Hold action: the player's toggle setting makes a press switch it on and off");
 };
 
 // name ↔ code (names used by binding files and the settings screen). 0 for unknown names.
 u8 keyFromName(std::string_view name);
 const char* keyName(u8 vk); // nullptr for keys without a name
+
+// Where a binding entry lives. Key: Button keys, and the key slots of Axis (2) / Axis2 (4: up down left right).
+// Mouse and Pad: Button only (mouse Left/Right/Middle/WheelUp/WheelDown, gamepad buttons and triggers).
+enum class Source : u8 { Key, Mouse, Pad };
+// What happens to another entry that already uses the new input: Swap gives it the replaced input, Unbind empties it ("-"), Keep leaves both.
+enum class Conflict : u8 { Swap, Unbind, Keep };
+const char* padButtonName(u16 button); // a single pad::* button's binding name (nullptr if not a single button)
 
 // Last used device (for matching button prompts to the device)
 enum class Device : u8 { KeyboardMouse, Gamepad };
@@ -80,6 +89,8 @@ public:
     f32 axis(std::string_view action) const;      // Axis, Delta (Button is 0/1)
     Vec2 axis2(std::string_view action) const;    // Axis2, Delta2
     Device lastDevice() const;
+    // Accessibility: Button actions marked `hold` switch on at one press and off at the next (instead of being down only while held)
+    void setToggleHolds(bool on);
 
     // Bindings (settings screen): current values (project + user), change, revert, save to the user file (only rows differing from the project)
     u32 count() const;
@@ -87,6 +98,14 @@ public:
     const Action& binding(u32 index) const;
     bool setBinding(std::string_view action, const Action& binding);
     void resetBinding(std::string_view action);
+    // Slot-wise editing (settings screen). A slot is one entry: Button, any Source: the n-th key/mouse/pad word; Axis: 0 negative, 1 positive;
+    // Axis2: 0 up, 1 down, 2 left, 3 right (first group). Other entries of the action stay as they are.
+    u32 slotCount(u32 index, Source source) const;                      // 0 when the kind has no such slots
+    std::string entry(u32 index, Source source, u32 slot) const;         // "" when empty
+    // Replaces one entry with `name` (key/mouse/pad name; "-" or "" empties it) and settles a clash with another entry per `conflict`.
+    // False for an unknown name or a slot the kind doesn't have. Doesn't save (saveUser).
+    bool assign(std::string_view action, Source source, u32 slot, std::string_view name, Conflict conflict = Conflict::Swap);
+    bool hasDuplicate(u32 index, Source source, u32 slot) const;        // another entry uses the same input (ui.* actions excluded)
     bool saveUser() const;
 
 private:

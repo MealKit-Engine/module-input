@@ -100,6 +100,7 @@ struct Bound {
     std::vector<const PadName*> pad;
     std::vector<f32> padSign; // "-DPadDown" = -1
     bool down = false, prevDown = false;
+    bool rawDown = false, latched = false; // toggle holds: the physical state and the toggled one
     f32 value = 0.0f;
     Vec2 value2{};
 };
@@ -188,7 +189,67 @@ bool userField(const std::string& path) {
     return path == "keys" || path == "mouse" || path == "pad" || path == "rate" || path == "deadzone";
 }
 
+// ---- Slot-wise editing ----
+std::string& fieldOf(Action& a, Source s) { return s == Source::Key ? a.keys : s == Source::Mouse ? a.mouse : a.pad; }
+const std::string& fieldOf(const Action& a, Source s) { return s == Source::Key ? a.keys : s == Source::Mouse ? a.mouse : a.pad; }
+
+// Number of editable slots of an action for a source (Button: words present + one free; Axis 2; Axis2 4)
+u32 slotsOf(const Action& a, Source s) {
+    switch (a.kind) {
+    case ActionKind::Button: return static_cast<u32>(words(fieldOf(a, s)).size()) + 1;
+    case ActionKind::Axis: return s == Source::Key ? 2u : 0u;
+    case ActionKind::Axis2: return s == Source::Key ? 4u : 0u;
+    default: return 0;
+    }
+}
+
+std::string join(const std::vector<std::string>& w) {
+    std::string out;
+    for (const std::string& x : w) out += (out.empty() ? "" : " ") + x;
+    return out;
+}
+
+std::string entryOf(const Action& a, Source s, u32 slot) {
+    const std::vector<std::string> w = words(fieldOf(a, s));
+    if (slot >= w.size() || w[slot] == "-") return {};
+    return w[slot];
+}
+
+// Normalizes a name ("a" → "A"; key names are case-sensitive except single letters); empty string if unknown for the source
+std::string canonical(Source s, std::string_view name) {
+    if (s == Source::Key) {
+        const char* n = keyName(keyFromName(name));
+        return keyFromName(name) && n ? n : std::string();
+    }
+    if (s == Source::Mouse) {
+        for (const char* n : kMouseNames) if (name == n) return n;
+        return {};
+    }
+    for (const PadName& p : kPadNames) if (name == p.name) return p.name;
+    return {};
+}
+
+void setEntry(Action& a, Source s, u32 slot, const std::string& name) {
+    std::vector<std::string> w = words(fieldOf(a, s));
+    const size_t need = a.kind == ActionKind::Button ? slot + 1 : (s == Source::Key ? (a.kind == ActionKind::Axis2 ? 4u : 2u) : 0u);
+    while (w.size() < std::max<size_t>(need, slot + 1)) w.push_back("-");
+    w[slot] = name.empty() ? "-" : name;
+    if (a.kind == ActionKind::Button) // trailing empty slots of a Button mean nothing
+        while (!w.empty() && w.back() == "-") w.pop_back();
+    fieldOf(a, s) = join(w);
+}
+
+// A slot's inputs clash when the same input name sits in a Button's slot, or in a key slot of any kind (a key can't be both a move key and a button)
+bool clashEligible(const Action& a, Source s) { return a.kind == ActionKind::Button || (s == Source::Key && (a.kind == ActionKind::Axis || a.kind == ActionKind::Axis2)); }
+bool uiAction(const std::string& id) { return id.rfind("ui.", 0) == 0; }
+
 } // namespace
+
+const char* padButtonName(u16 button) {
+    for (const PadName& p : kPadNames)
+        if (p.button && p.button == button && p.analog == PadAnalog::None) return p.name;
+    return nullptr;
+}
 
 u8 keyFromName(std::string_view name) {
     if (name.size() == 1) {
@@ -225,6 +286,7 @@ struct Actions::Impl {
     Device device = Device::KeyboardMouse;
     f32 mouseScale = 1.0f, padScale = 1.0f;
     bool invertMouseY = false, invertPadY = false;
+    bool toggleHolds = false;
     mutable std::vector<std::string> warned;
 
     const Bound* find(std::string_view name) const {
@@ -386,6 +448,15 @@ void Actions::update(const Input& input, const PadState& padState, bool keyboard
                 usedPad = usedPad || buttonDown || a != 0.0f || a2.x != 0.0f || a2.y != 0.0f;
             }
 
+        // Toggle holds: a press of a `hold` Button switches it on, the next press off
+        if (kind == ActionKind::Button && b.def.hold && m->toggleHolds) {
+            if (down && !b.rawDown) b.latched = !b.latched;
+            b.rawDown = down;
+            down = b.latched;
+        } else {
+            b.rawDown = down;
+            b.latched = false;
+        }
         b.prevDown = b.down;
         if (kind == ActionKind::Button) {
             b.down = down;
@@ -422,9 +493,11 @@ void Actions::setLookSettings(f32 mouseScale, f32 padScale, bool invertMouseY, b
     m->invertPadY = invertPadY;
 }
 
+void Actions::setToggleHolds(bool on) { m->toggleHolds = on; }
+
 void Actions::clear() {
     for (Bound& b : m->actions) {
-        b.down = b.prevDown = false;
+        b.down = b.prevDown = b.rawDown = b.latched = false;
         b.value = 0.0f;
         b.value2 = {};
     }
@@ -475,6 +548,55 @@ void Actions::resetBinding(std::string_view action) {
     if (!b) return;
     b->def = m->project[static_cast<size_t>(b - m->actions.data())];
     parse(*b, nullptr);
+}
+
+u32 Actions::slotCount(u32 index, Source source) const {
+    return index < m->actions.size() ? slotsOf(m->actions[index].def, source) : 0u;
+}
+
+std::string Actions::entry(u32 index, Source source, u32 slot) const {
+    return index < m->actions.size() ? entryOf(m->actions[index].def, source, slot) : std::string();
+}
+
+bool Actions::assign(std::string_view action, Source source, u32 slot, std::string_view name, Conflict conflict) {
+    Bound* b = m->find(action);
+    if (!b || slot >= slotsOf(b->def, source)) return false;
+    const bool empty = name.empty() || name == "-";
+    const std::string next = empty ? std::string() : canonical(source, name);
+    if (!empty && next.empty()) return false;
+    const std::string old = entryOf(b->def, source, slot);
+    if (old == next) return true;
+    if (!empty && conflict != Conflict::Keep && clashEligible(b->def, source)) {
+        for (Bound& o : m->actions) {
+            if (uiAction(o.id) || !clashEligible(o.def, source)) continue;
+            const u32 n = slotsOf(o.def, source);
+            for (u32 i = 0; i < n; ++i) {
+                if (&o == b && i == slot) continue;
+                if (entryOf(o.def, source, i) != next) continue;
+                setEntry(o.def, source, i, conflict == Conflict::Swap ? old : std::string());
+                parse(o, nullptr);
+            }
+        }
+    }
+    setEntry(b->def, source, slot, next);
+    std::string warnings;
+    parse(*b, &warnings);
+    if (!warnings.empty()) MEALKIT_WARN("Input: %s", warnings.c_str());
+    return true;
+}
+
+bool Actions::hasDuplicate(u32 index, Source source, u32 slot) const {
+    if (index >= m->actions.size() || !clashEligible(m->actions[index].def, source) || uiAction(m->actions[index].id)) return false;
+    const std::string mine = entryOf(m->actions[index].def, source, slot);
+    if (mine.empty()) return false;
+    for (u32 j = 0; j < m->actions.size(); ++j) {
+        const Bound& o = m->actions[j];
+        if (uiAction(o.id) || !clashEligible(o.def, source)) continue;
+        const u32 n = slotsOf(o.def, source);
+        for (u32 i = 0; i < n; ++i)
+            if ((j != index || i != slot) && entryOf(o.def, source, i) == mine) return true;
+    }
+    return false;
 }
 
 bool Actions::saveUser() const {

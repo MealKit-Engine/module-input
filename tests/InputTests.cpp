@@ -132,4 +132,82 @@ TEST_CASE(input, input_actions) {
     setProjectRoot(oldRoot);
 }
 
+TEST_CASE(input, input_slots_and_toggle) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_input_slots";
+    createDirectories(dir + "/assets");
+    TEST_CHECK(writeTextFile(dir + "/assets/input.bindings",
+                             "@format bindings 1\n"
+                             "action move Axis2\n  keys W S A D\n  pad LeftStick\n"
+                             "action jump\n  keys Space Up\n  pad A\n"
+                             "action fire\n  keys F\n  mouse Left\n  hold true\n"
+                             "action ui.confirm\n  keys Enter\n"));
+    removeFile(dir + "/user.bindings");
+    setProjectRoot(dir);
+    input::Actions a;
+    a.setUserFile(dir + "/user.bindings");
+    a.load();
+    using input::Source;
+    TEST_CHECK(a.slotCount(0, Source::Key) == 4 && a.slotCount(0, Source::Mouse) == 0 && a.slotCount(1, Source::Key) == 3);
+
+    // One entry of a Button changes, the alternate key and the other devices stay
+    TEST_CHECK(a.assign("jump", Source::Key, 0, "J") && a.binding(1).keys == "J Up" && a.binding(1).pad == "A");
+    // A move direction takes a key
+    TEST_CHECK(a.assign("move", Source::Key, 0, "I") && a.binding(0).keys == "I S A D");
+    // Taking a key another action uses swaps: fire's F goes to jump's old J, jump gets F
+    TEST_CHECK(a.assign("jump", Source::Key, 0, "F") && a.binding(1).keys == "F Up" && a.binding(2).keys == "J");
+    // A move key can't also be a button: S taken by fire, move's down gets fire's old J
+    TEST_CHECK(a.assign("fire", Source::Key, 0, "S") && a.binding(2).keys == "S" && a.binding(0).keys == "I J A D");
+    // ui.* actions never clash, Unbind empties the other, Keep leaves both
+    TEST_CHECK(a.assign("jump", Source::Key, 1, "Enter") && !a.hasDuplicate(1, Source::Key, 1));
+    TEST_CHECK(a.assign("jump", Source::Key, 1, "A", input::Conflict::Unbind) && a.binding(0).keys == "I J - D");
+    TEST_CHECK(a.assign("jump", Source::Key, 1, "I", input::Conflict::Keep) && a.hasDuplicate(1, Source::Key, 1) && a.hasDuplicate(0, Source::Key, 0));
+    // Mouse and pad entries, bad names and kinds without slots
+    TEST_CHECK(a.assign("fire", Source::Mouse, 0, "Right") && a.binding(2).mouse == "Right");
+    TEST_CHECK(a.assign("jump", Source::Pad, 0, "X") && a.binding(1).pad == "X");
+    TEST_CHECK(a.assign("fire", Source::Pad, 0, "X") && a.binding(2).pad == "X" && a.binding(1).pad.empty()); // jump gave up X (its old pad entry went nowhere)
+    TEST_CHECK(!a.assign("jump", Source::Key, 0, "Nope") && !a.assign("move", Source::Mouse, 0, "Left") && !a.assign("move", Source::Key, 4, "Q"));
+    TEST_CHECK(std::string(input::padButtonName(pad::A)) == "A" && input::padButtonName(0) == nullptr);
+    TEST_CHECK(a.saveUser());
+    input::Actions again;
+    again.setUserFile(dir + "/user.bindings");
+    again.load();
+    TEST_CHECK(again.binding(2).mouse == "Right" && again.binding(0).keys == a.binding(0).keys);
+
+    // Toggle holds: a `hold` Button switches on at one press and off at the next; others stay held-only
+    Input in;
+    PadState pad;
+    a.setToggleHolds(true);
+    in.setKey('S', true); // fire's key now
+    a.update(in, pad, true, true, 0.1);
+    TEST_CHECK(a.pressed("fire") && a.down("fire"));
+    in.beginFrame();
+    in.setKey('S', false);
+    a.update(in, pad, true, true, 0.1);
+    TEST_CHECK(a.down("fire") && !a.released("fire")); // let go: still on
+    in.beginFrame();
+    in.setKey('S', true);
+    a.update(in, pad, true, true, 0.1);
+    TEST_CHECK(!a.down("fire") && a.released("fire")); // pressed again: off
+    in.beginFrame();
+    in.setKey('S', false);
+    in.setKey('F', true); // jump is not `hold`
+    a.update(in, pad, true, true, 0.1);
+    TEST_CHECK(a.down("jump"));
+    in.beginFrame();
+    in.setKey('F', false);
+    a.update(in, pad, true, true, 0.1);
+    TEST_CHECK(!a.down("jump"));
+    a.setToggleHolds(false);
+    in.beginFrame();
+    in.setKey('S', true);
+    a.update(in, pad, true, true, 0.1);
+    in.beginFrame();
+    in.setKey('S', false);
+    a.update(in, pad, true, true, 0.1);
+    TEST_CHECK(!a.down("fire")); // held-only again
+    removeFile(dir + "/user.bindings");
+    setProjectRoot(oldRoot);
+}
+
 } // namespace
