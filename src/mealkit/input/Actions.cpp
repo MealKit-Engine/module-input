@@ -101,6 +101,7 @@ struct Bound {
     std::vector<f32> padSign; // "-DPadDown" = -1
     bool down = false, prevDown = false;
     bool rawDown = false, latched = false; // toggle holds: the physical state and the toggled one
+    bool heldOver = false; // ui.*: its key was down while it didn't read the keyboard, and still is
     f32 value = 0.0f;
     Vec2 value2{};
 };
@@ -331,7 +332,7 @@ struct Actions::Impl {
         for (Bound& b : next) {
             parse(b, &warnings);
             for (const Bound& old : actions) // held state carries over even after a reload
-                if (old.id == b.id) b.down = b.prevDown = old.down;
+                if (old.id == b.id) b.down = b.prevDown = old.down, b.heldOver = old.heldOver;
         }
         if (!warnings.empty()) MEALKIT_WARN("Input: %s", warnings.c_str());
         actions = std::move(next);
@@ -370,7 +371,7 @@ Actions::~Actions() { delete m; }
 void Actions::setUserFile(std::string path) { m->userFile = std::move(path); }
 void Actions::load() { m->load(); }
 
-void Actions::update(const Input& input, const PadState& padState, bool keyboardAllowed, bool mouseAllowed, f64 dt) {
+void Actions::update(const Input& input, const PadState& padState, bool keyboardAllowed, bool mouseAllowed, f64 dt, bool menuKeys) {
     m->time += dt;
     m->poll();
     const f32 seconds = static_cast<f32>(dt);
@@ -382,7 +383,13 @@ void Actions::update(const Input& input, const PadState& padState, bool keyboard
         bool down = false;
         f32 v = 0.0f, mouseV = 0.0f;
         Vec2 v2{}, mouse2{};
-        auto key = [&](size_t i) { return keyboardAllowed && b.keys[i] && input.keyDown(b.keys[i]); };
+        const bool menu = uiAction(b.id), keysRead = keyboardAllowed || (menuKeys && menu);
+        if (menu) {
+            bool held = false;
+            for (u8 k : b.keys) held = held || (k && input.keyDown(k));
+            b.heldOver = held && (!keysRead || b.heldOver);
+        }
+        auto key = [&](size_t i) { return keysRead && !b.heldOver && b.keys[i] && input.keyDown(b.keys[i]); };
 
         // Keyboard
         if (kind == ActionKind::Button) {

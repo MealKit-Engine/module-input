@@ -37,6 +37,35 @@ using namespace mealkit;
 
 namespace {
 
+// A menu with the focus: ui.* reads the keys the game doesn't get
+TEST_CASE(input, input_menu_keys) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_input_menu";
+    createDirectories(dir + "/assets");
+    TEST_CHECK(writeTextFile(dir + "/assets/input.bindings", "@format bindings 1\naction jump\n  keys Enter\naction ui.confirm\n  keys Enter\n"));
+    setProjectRoot(dir);
+    input::Actions actions;
+    actions.load();
+    Input in;
+    const PadState pad;
+    in.setKey(key::Enter, true);
+    actions.update(in, pad, false, true, 0.1, true);
+    TEST_CHECK(actions.pressed("ui.confirm") && !actions.down("jump"));
+    in.setKey(key::Enter, false);
+    actions.update(in, pad, false, true, 0.1, true);
+    in.setKey(key::Enter, true); // typed into a text field, and still held when the menu has the keys again
+    actions.update(in, pad, false, true, 0.1);
+    TEST_CHECK(!actions.down("ui.confirm"));
+    actions.update(in, pad, false, true, 0.1, true);
+    TEST_CHECK(!actions.down("ui.confirm"));
+    in.setKey(key::Enter, false);
+    actions.update(in, pad, false, true, 0.1, true);
+    in.setKey(key::Enter, true);
+    actions.update(in, pad, false, true, 0.1, true);
+    TEST_CHECK(actions.pressed("ui.confirm"));
+    setProjectRoot(oldRoot);
+}
+
 TEST_CASE(input, input_actions) {
     // assets/input.bindings in a temp project folder
     const std::string oldRoot = projectRoot();
