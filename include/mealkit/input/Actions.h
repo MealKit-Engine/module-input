@@ -76,7 +76,9 @@ public:
     void load();
 
     // Once per frame (engine, before game update). Devices not allowed are treated as pressing nothing.
-    void update(const Input& input, const PadState& pad, bool keyboardAllowed, bool mouseAllowed, f64 dt);
+    // menuKeys: a menu has the keyboard, so with keyboardAllowed off the ui.* actions alone still read keys (the game gets none).
+    // A ui.* key already held when they start reading (the Enter that ended typing) counts only after it is let go.
+    void update(const Input& input, const PadState& pad, bool keyboardAllowed, bool mouseAllowed, f64 dt, bool menuKeys = false);
     // All values released (when the window loses focus, when a match restarts)
     void clear();
     // Player setting sensitivity/Y-axis invert: multiplied into the mouse and gamepad parts of Delta2 actions (camera rotation) (before input quantization, view side only)
