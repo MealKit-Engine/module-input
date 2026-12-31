@@ -66,6 +66,31 @@ TEST_CASE(input, input_menu_keys) {
     setProjectRoot(oldRoot);
 }
 
+// Enter on a screen that shows no focus (a dialogue line): the other actions on the key wait until it is let go
+TEST_CASE(input, input_confirm_taken) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_input_confirm";
+    createDirectories(dir + "/assets");
+    TEST_CHECK(writeTextFile(dir + "/assets/input.bindings", "@format bindings 1\naction chat\n  keys Enter\naction jump\n  keys Space\naction ui.confirm\n  keys Enter\n"));
+    setProjectRoot(dir);
+    input::Actions actions;
+    actions.load();
+    Input in;
+    const PadState pad;
+    in.setKey(key::Enter, true);
+    in.setKey(key::Space, true);
+    actions.update(in, pad, true, true, 0.1, true, true);
+    TEST_CHECK(actions.pressed("ui.confirm") && !actions.down("chat") && actions.down("jump"));
+    actions.update(in, pad, true, true, 0.1, true, false); // the press closed the screen
+    TEST_CHECK(!actions.down("chat"));
+    in.setKey(key::Enter, false);
+    actions.update(in, pad, true, true, 0.1, true, false);
+    in.setKey(key::Enter, true);
+    actions.update(in, pad, true, true, 0.1, true, false);
+    TEST_CHECK(actions.pressed("chat"));
+    setProjectRoot(oldRoot);
+}
+
 TEST_CASE(input, input_actions) {
     // assets/input.bindings in a temp project folder
     const std::string oldRoot = projectRoot();
