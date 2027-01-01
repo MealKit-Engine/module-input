@@ -79,7 +79,8 @@ public:
     // Once per frame (engine, before game update). Devices not allowed are treated as pressing nothing.
     // menuKeys: a menu has the keyboard, so with keyboardAllowed off the ui.* actions alone still read keys (the game gets none).
     // A ui.* key already held when they start reading (the Enter that ended typing) counts only after it is let go.
-    // confirmTaken: a screen uses the keys of ui.confirm (ui::System::takesConfirm), so no other action reads them until they are let go.
+    // confirmTaken: a screen uses the keys and gamepad buttons of ui.confirm (ui::System::takesConfirm), so no other action reads them until they
+    // are let go.
     void update(const Input& input, const PadState& pad, bool keyboardAllowed, bool mouseAllowed, f64 dt, bool menuKeys = false, bool confirmTaken = false);
     // All values released (when the window loses focus, when a match restarts)
     void clear();

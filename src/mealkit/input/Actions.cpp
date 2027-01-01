@@ -292,6 +292,7 @@ struct Actions::Impl {
     bool invertMouseY = false, invertPadY = false;
     bool toggleHolds = false;
     std::array<bool, 256> taken{}; // keys held since a screen used them as ui.confirm
+    u16 takenButtons = 0;          // the same for gamepad buttons
     mutable std::vector<std::string> warned;
 
     const Bound* find(std::string_view name) const {
@@ -386,6 +387,13 @@ void Actions::update(const Input& input, const PadState& padState, bool keyboard
         if (b.id == "ui.confirm")
             for (u8 k : b.keys) taken[k] = k && input.keyDown(k) && (confirmTaken || m->taken[k]);
     m->taken = taken;
+    u16 takenButtons = 0;
+    for (const Bound& b : m->actions)
+        if (b.id == "ui.confirm" && padState.connected)
+            for (const PadName* p : b.pad)
+                if (p->button && (padState.buttons & p->button) && (confirmTaken || (m->takenButtons & p->button)))
+                    takenButtons = static_cast<u16>(takenButtons | p->button);
+    m->takenButtons = takenButtons;
     for (Bound& b : m->actions) {
         const ActionKind kind = b.def.kind;
         const f32 dz = std::clamp(b.def.deadzone, 0.0f, 0.99f);
@@ -438,7 +446,7 @@ void Actions::update(const Input& input, const PadState& padState, bool keyboard
                 const PadName* p = b.pad[pi];
                 f32 a = 0.0f;
                 Vec2 a2{};
-                const bool buttonDown = p->button && (padState.buttons & p->button);
+                const bool buttonDown = p->button && (padState.buttons & p->button) && (menu || !(takenButtons & p->button));
                 switch (p->analog) {
                 case PadAnalog::None: a = buttonDown ? 1.0f : 0.0f; break;
                 case PadAnalog::LeftX: a = dead1(padState.leftX, dz); break;
