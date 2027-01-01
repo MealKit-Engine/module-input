@@ -91,6 +91,34 @@ TEST_CASE(input, input_confirm_taken) {
     setProjectRoot(oldRoot);
 }
 
+// The same for the gamepad: A advances a dialogue line and jumps, and must do only the first while the screen takes it
+TEST_CASE(input, input_confirm_taken_pad) {
+    const std::string oldRoot = projectRoot();
+    const std::string dir = executableDirectory() + "/test_input_confirm_pad";
+    createDirectories(dir + "/assets");
+    TEST_CHECK(writeTextFile(dir + "/assets/input.bindings", "@format bindings 1\naction jump\n  pad A\naction push\n  pad X\naction ui.confirm\n  pad A\n"));
+    setProjectRoot(dir);
+    input::Actions actions;
+    actions.load();
+    const Input in;
+    PadState pad;
+    pad.connected = true;
+    pad.buttons = pad::A | pad::X;
+    actions.update(in, pad, true, true, 0.1, false, true);
+    TEST_CHECK(actions.pressed("ui.confirm") && !actions.down("jump") && !actions.pressed("jump") && actions.down("push"));
+    actions.update(in, pad, true, true, 0.1, false, false); // the press closed the screen, the button is still held
+    TEST_CHECK(!actions.down("jump") && !actions.pressed("jump"));
+    pad.buttons = 0;
+    actions.update(in, pad, true, true, 0.1, false, false);
+    pad.buttons = pad::A;
+    actions.update(in, pad, true, true, 0.1, false, false);
+    TEST_CHECK(actions.pressed("jump"));
+    // A button already held when a screen opens goes the same way: taken while the screen is there
+    actions.update(in, pad, true, true, 0.1, false, true);
+    TEST_CHECK(!actions.down("jump"));
+    setProjectRoot(oldRoot);
+}
+
 TEST_CASE(input, input_actions) {
     // assets/input.bindings in a temp project folder
     const std::string oldRoot = projectRoot();
