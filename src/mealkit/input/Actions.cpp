@@ -1,3 +1,4 @@
+// Vendored copy of module-input v0.3.2; change it in that repo (tools\module.ps1 update), not here.
 #include "mealkit/input/Actions.h"
 
 #include "mealkit/core/Log.h"
@@ -287,6 +288,7 @@ struct Actions::Impl {
     f64 time = 0.0, nextCheck = 0.0;
     Device device = Device::KeyboardMouse;
     f32 mouseScale = 1.0f, padScale = 1.0f;
+    Vec2 look{}; // addLook, until the next update
     bool invertMouseY = false, invertPadY = false;
     bool toggleHolds = false;
     std::array<bool, 256> taken{}; // keys held since a screen used them as ui.confirm
@@ -463,6 +465,11 @@ void Actions::update(const Input& input, const PadState& padState, bool keyboard
                 usedPad = usedPad || buttonDown || a != 0.0f || a2.x != 0.0f || a2.y != 0.0f;
             }
 
+        if (kind == ActionKind::Delta2 && (m->look.x != 0.0f || m->look.y != 0.0f))
+            for (const PadName* p : b.pad)
+                if (p->analog == PadAnalog::RightStick)
+                    mouse2 += Vec2{m->look.x * m->mouseScale, -m->look.y * m->mouseScale * (m->invertMouseY ? -1.0f : 1.0f)};
+
         // Toggle holds: a press of a `hold` Button switches it on, the next press off
         if (kind == ActionKind::Button && b.def.hold && m->toggleHolds) {
             if (down && !b.rawDown) b.latched = !b.latched;
@@ -497,9 +504,12 @@ void Actions::update(const Input& input, const PadState& padState, bool keyboard
             b.down = v != 0.0f;
         }
     }
+    m->look = {};
     if (usedPad) m->device = Device::Gamepad;
     else if (usedKeyboard) m->device = Device::KeyboardMouse;
 }
+
+void Actions::addLook(Vec2 pixels) { m->look += pixels; }
 
 void Actions::setLookSettings(f32 mouseScale, f32 padScale, bool invertMouseY, bool invertPadY) {
     m->mouseScale = mouseScale;

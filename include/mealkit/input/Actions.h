@@ -1,3 +1,4 @@
+// Vendored copy of module-input v0.3.2; change it in that repo (tools\module.ps1 update), not here.
 #pragma once
 
 #include "mealkit/core/Math.h"
@@ -82,6 +83,9 @@ public:
     void update(const Input& input, const PadState& pad, bool keyboardAllowed, bool mouseAllowed, f64 dt, bool menuKeys = false, bool confirmTaken = false);
     // All values released (when the window loses focus, when a match restarts)
     void clear();
+    // A finger that drags on the screen, in pixels (y down): the next update adds it to the Delta2 actions bound to the gamepad's RightStick, as it
+    // is (no rate, no dead zone). On-screen controls turn the camera with it
+    void addLook(Vec2 pixels);
     // Player setting sensitivity/Y-axis invert: multiplied into the mouse and gamepad parts of Delta2 actions (camera rotation) (before input quantization, view side only)
     void setLookSettings(f32 mouseScale, f32 padScale, bool invertMouseY, bool invertPadY);
 
